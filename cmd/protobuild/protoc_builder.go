@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/pubgo/funk/v2/assert"
@@ -87,36 +89,55 @@ type pluginGroup struct {
 // would carry no plugins are dropped: no plugin, no invocation.
 func groupByFileFilter(plugins []*plugin, files []string) []*pluginGroup {
 	var plain []*plugin
+	var aggregators []*plugin
 	for _, plg := range plugins {
-		if !plg.HasFileFilter() {
-			plain = append(plain, plg)
+		if plg.HasFileFilter() {
+			continue
+		}
+		if plg.Name == "doc" {
+			// doc 的输出覆盖整个文件集：跟着分组跑会让后一组覆盖前一组产物
+			aggregators = append(aggregators, plg)
+			continue
+		}
+		plain = append(plain, plg)
+	}
+
+	result := make([]*pluginGroup, 0, len(files)+1)
+	if len(files) > 0 {
+		for _, agg := range aggregators {
+			result = append(result, &pluginGroup{plugins: []*plugin{agg}, files: files})
 		}
 	}
 
 	var keys []string
 	groups := make(map[string]*pluginGroup)
 	for _, f := range files {
-		var matched []*plugin
-		for _, plg := range plugins {
+		var matched []int
+		for j, plg := range plugins {
 			if plg.HasFileFilter() && plg.MatchFile(f) {
-				matched = append(matched, plg)
+				matched = append(matched, j)
 			}
 		}
 		if len(plain) == 0 && len(matched) == 0 {
 			continue
 		}
 
-		key := strings.Join(lo.Map(matched, func(p *plugin, _ int) string { return p.Name }), "\x00")
+		// 组键按条目身份（索引）而非 Name：同名过滤条目是合法配置，须各归各组
+		key := strings.Join(lo.Map(matched, func(j, _ int) string { return strconv.Itoa(j) }), "\x00")
 		g, ok := groups[key]
 		if !ok {
-			g = &pluginGroup{plugins: append(plain, matched...)}
+			matchedPlugins := make([]*plugin, 0, len(matched))
+			for _, j := range matched {
+				matchedPlugins = append(matchedPlugins, plugins[j])
+			}
+			// 不能 append(plain, ...)：plain 背底数组会在组间被覆写
+			g = &pluginGroup{plugins: slices.Concat(plain, matchedPlugins)}
 			groups[key] = g
 			keys = append(keys, key)
 		}
 		g.files = append(g.files, f)
 	}
 
-	result := make([]*pluginGroup, 0, len(keys))
 	for _, k := range keys {
 		result = append(result, groups[k])
 	}
@@ -172,7 +193,12 @@ func (c *ProtocCommand) build() (mains, retags []string) {
 	}
 
 	for _, g := range groupByFileFilter(runPlugins, c.files) {
-		main, retag := c.renderGroup(base.String(), g.plugins, strings.Join(g.files, " "))
+		quoted := make([]string, len(g.files))
+		for i, f := range g.files {
+			// 显式文件列表经 /bin/sh -c 重解析，须逐个加引号（glob 展开不受元字符影响，legacy 路径无需处理）
+			quoted[i] = "'" + strings.ReplaceAll(f, "'", `'\''`) + "'"
+		}
+		main, retag := c.renderGroup(base.String(), g.plugins, strings.Join(quoted, " "))
 		if main != "" {
 			mains = append(mains, main)
 		}

@@ -47,8 +47,8 @@ func TestBuild_IncludeSplitsInvocation(t *testing.T) {
 	if len(mains) != 2 || len(retags) != 0 {
 		t.Fatalf("include split: mains=%v retags=%v", mains, retags)
 	}
-	assertEq(t, "mains[0]", mains[0], "protoc -I .proto -I . --go_out="+out+" proto/v1/frame.proto")
-	assertEq(t, "mains[1]", mains[1], "protoc -I .proto -I . --go_out="+out+" --es_out="+out2+" proto/v1/options.proto")
+	assertEq(t, "mains[0]", mains[0], "protoc -I .proto -I . --go_out="+out+" 'proto/v1/frame.proto'")
+	assertEq(t, "mains[1]", mains[1], "protoc -I .proto -I . --go_out="+out+" --es_out="+out2+" 'proto/v1/options.proto'")
 }
 
 func TestBuild_ExcludeFiltersFile(t *testing.T) {
@@ -63,8 +63,8 @@ func TestBuild_ExcludeFiltersFile(t *testing.T) {
 	if len(mains) != 2 || len(retags) != 0 {
 		t.Fatalf("exclude filter: mains=%v retags=%v", mains, retags)
 	}
-	assertEq(t, "mains[0]", mains[0], "protoc -I .proto -I . --go_out="+out+" --es_out="+out2+" proto/v1/a.proto")
-	assertEq(t, "mains[1]", mains[1], "protoc -I .proto -I . --go_out="+out+" proto/v1/testdata.proto")
+	assertEq(t, "mains[0]", mains[0], "protoc -I .proto -I . --go_out="+out+" --es_out="+out2+" 'proto/v1/a.proto'")
+	assertEq(t, "mains[1]", mains[1], "protoc -I .proto -I . --go_out="+out+" 'proto/v1/testdata.proto'")
 }
 
 func TestBuild_RetagRunsAfterMains(t *testing.T) {
@@ -82,10 +82,10 @@ func TestBuild_RetagRunsAfterMains(t *testing.T) {
 	if len(mains) != 2 || len(retags) != 2 {
 		t.Fatalf("retag split: mains=%v retags=%v", mains, retags)
 	}
-	assertEq(t, "mains[0]", mains[0], "protoc -I .proto -I . --go_out="+out+" proto/v1/frame.proto")
-	assertEq(t, "mains[1]", mains[1], "protoc -I .proto -I . --go_out="+out+" --es_out="+out2+" proto/v1/options.proto")
-	assertEq(t, "retags[0]", retags[0], "protoc -I .proto -I . --retag_out="+out3+" proto/v1/frame.proto")
-	assertEq(t, "retags[1]", retags[1], "protoc -I .proto -I . --retag_out="+out3+" proto/v1/options.proto")
+	assertEq(t, "mains[0]", mains[0], "protoc -I .proto -I . --go_out="+out+" 'proto/v1/frame.proto'")
+	assertEq(t, "mains[1]", mains[1], "protoc -I .proto -I . --go_out="+out+" --es_out="+out2+" 'proto/v1/options.proto'")
+	assertEq(t, "retags[0]", retags[0], "protoc -I .proto -I . --retag_out="+out3+" 'proto/v1/frame.proto'")
+	assertEq(t, "retags[1]", retags[1], "protoc -I .proto -I . --retag_out="+out3+" 'proto/v1/options.proto'")
 	for i, m := range mains {
 		if strings.Contains(m, "--"+reTagPluginName+"_out") {
 			t.Fatalf("retag leaked into mains[%d]: %s", i, m)
@@ -104,7 +104,7 @@ func TestBuild_UnmatchedFileDropped(t *testing.T) {
 	if len(mains) != 1 || len(retags) != 0 {
 		t.Fatalf("unmatched drop: mains=%v retags=%v", mains, retags)
 	}
-	assertEq(t, "mains[0]", mains[0], "protoc -I .proto -I . --es_out="+out2+" proto/v1/options.proto")
+	assertEq(t, "mains[0]", mains[0], "protoc -I .proto -I . --es_out="+out2+" 'proto/v1/options.proto'")
 	if strings.Contains(mains[0], "frame.proto") {
 		t.Fatalf("unmatched file must not be generated: %s", mains[0])
 	}
@@ -122,6 +122,70 @@ func TestBuild_SkipRunFilteredEntryFallsBackToGlob(t *testing.T) {
 		t.Fatalf("skip_run fallback: mains=%v retags=%v", mains, retags)
 	}
 	assertEq(t, "mains[0]", mains[0], "protoc -I .proto -I . --go_out="+out+" proto/v1/*.proto")
+}
+
+func TestBuild_TwoFilteredEntriesNoAliasing(t *testing.T) {
+	// plain 数为 3 时 cap=4：组插件列表若复用 plain 背底数组，第二组会覆写第一组尾部元素
+	c, out := newTestCommand(t, nil, []string{"proto/v1/a.proto", "proto/v1/b.proto", "proto/v1/c.proto"})
+	out2 := filepath.Join(t.TempDir(), "out2")
+	out3 := filepath.Join(t.TempDir(), "out3")
+	c.cfg.Plugins = []*plugin{
+		{Name: "go", Out: out},
+		{Name: "go-grpc", Out: out},
+		{Name: "python", Out: out},
+		{Name: "es", Out: out2, Include: []string{"proto/v1/a.proto"}},
+		{Name: "cpp", Out: out3, Include: []string{"proto/v1/b.proto"}},
+	}
+
+	mains, retags := c.build()
+	if len(mains) != 3 || len(retags) != 0 {
+		t.Fatalf("two filtered entries: mains=%v retags=%v", mains, retags)
+	}
+	assertEq(t, "mains[0]", mains[0], "protoc -I .proto -I . --go_out="+out+" --go-grpc_out="+out+
+		" --python_out="+out+" --es_out="+out2+" 'proto/v1/a.proto'")
+	assertEq(t, "mains[1]", mains[1], "protoc -I .proto -I . --go_out="+out+" --go-grpc_out="+out+
+		" --python_out="+out+" --cpp_out="+out3+" 'proto/v1/b.proto'")
+	assertEq(t, "mains[2]", mains[2], "protoc -I .proto -I . --go_out="+out+" --go-grpc_out="+out+
+		" --python_out="+out+" 'proto/v1/c.proto'")
+}
+
+func TestBuild_SameNameFilteredEntries(t *testing.T) {
+	// 组键必须按条目身份区分：同名两条过滤条目各自只作用于自己的文件集
+	c, _ := newTestCommand(t, nil, []string{"proto/v1/a.proto", "proto/v1/b.proto"})
+	out1 := filepath.Join(t.TempDir(), "out1")
+	out2 := filepath.Join(t.TempDir(), "out2")
+	c.cfg.Plugins = []*plugin{
+		{Name: "python", Out: out1, Include: []string{"proto/v1/a.proto"}},
+		{Name: "python", Out: out2, Include: []string{"proto/v1/b.proto"}},
+	}
+
+	mains, retags := c.build()
+	if len(mains) != 2 || len(retags) != 0 {
+		t.Fatalf("same-name entries: mains=%v retags=%v", mains, retags)
+	}
+	assertEq(t, "mains[0]", mains[0], "protoc -I .proto -I . --python_out="+out1+" 'proto/v1/a.proto'")
+	assertEq(t, "mains[1]", mains[1], "protoc -I .proto -I . --python_out="+out2+" 'proto/v1/b.proto'")
+}
+
+func TestBuild_DocAggregatorOwnGroup(t *testing.T) {
+	// doc 是聚合型插件（输出覆盖整个文件集）：拆组会让后一组覆盖前一组产物，须独立跑全量文件
+	c, out := newTestCommand(t, nil, []string{"proto/v1/a.proto", "proto/v1/b.proto"})
+	outDoc := filepath.Join(t.TempDir(), "doc")
+	out2 := filepath.Join(t.TempDir(), "out2")
+	c.cfg.Plugins = []*plugin{
+		{Name: "doc", Out: outDoc},
+		{Name: "go", Out: out},
+		{Name: "es", Out: out2, Include: []string{"proto/v1/b.proto"}},
+	}
+
+	mains, retags := c.build()
+	if len(mains) != 3 || len(retags) != 0 {
+		t.Fatalf("doc aggregator: mains=%v retags=%v", mains, retags)
+	}
+	assertEq(t, "mains[0]", mains[0], "protoc -I .proto -I . --doc_out="+filepath.Join(outDoc, "proto/v1")+
+		" 'proto/v1/a.proto' 'proto/v1/b.proto'")
+	assertEq(t, "mains[1]", mains[1], "protoc -I .proto -I . --go_out="+out+" 'proto/v1/a.proto'")
+	assertEq(t, "mains[2]", mains[2], "protoc -I .proto -I . --go_out="+out+" --es_out="+out2+" 'proto/v1/b.proto'")
 }
 
 func TestMergePluginConfig_FilterEntryReplacedWholesale(t *testing.T) {
