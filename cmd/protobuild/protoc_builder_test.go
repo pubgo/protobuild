@@ -10,8 +10,10 @@ import (
 func newTestCommand(t *testing.T, plugins []*plugin, files []string) (*ProtocCommand, string) {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "out")
-	return &ProtocCommand{cfg: &Config{Plugins: plugins}, protoPath: "proto/v1",
-		files: files, vendor: ".proto", pwd: "."}, out
+	return &ProtocCommand{
+		cfg: &Config{Plugins: plugins}, protoPath: "proto/v1",
+		files: files, vendor: ".proto", pwd: ".",
+	}, out
 }
 
 func assertEq(t *testing.T, name, got, expect string) {
