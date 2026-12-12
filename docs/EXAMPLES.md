@@ -171,6 +171,39 @@ plugins:
     out: gen/python
 ```
 
+## 示例六：单文件独立插件产物（per-file include/exclude）
+
+某个 proto 文件需要独立产物（如自定义 option 文件单独生成 TS 给前端），目录级配置无法表达——把同子树的其它文件也卷进来。插件条目支持 `include`/`exclude`（相对仓库根，精确文件或目录前缀）：
+
+```yaml
+root:
+  - proto
+plugins:
+  - name: go            # 无过滤：照常作用于目录内全部文件
+  - name: go-grpc
+  - name: es
+    out: web/src/gen
+    opt: [target=ts]
+    include:
+      - proto/wsgateway/v1/options.proto   # 只有这个文件被 es 化
+```
+
+- `include`/`exclude` 按「插件适用文件集」分组拆 protoc 调用；同目录其余插件走原批量路径，未命中任何插件的文件不进任何调用。
+- 过滤字段挂在插件条目上；子目录 `protobuf.plugin.yaml` 的 `plugins` 整体替换继承列表，过滤条目不跨层合并。
+
+同名插件可以声明多条过滤条目（如同一语言按子集输出到不同目录），分组按条目身份区分，互不吞并：
+
+```yaml
+plugins:
+  - name: python
+    out: gen/python-all      # 全部文件
+  - name: python
+    out: gen/python-a        # 只有 a.proto
+    include: [proto/v1/a.proto]
+```
+
+`doc` 是聚合型插件（输出覆盖整个文件集）：在带过滤条目的目录里它会独立跑一次全量文件，不参与拆组——文档始终覆盖目录内全部文件，与无过滤时一致。
+
 ## 检查器配置示例
 
 ```yaml

@@ -34,11 +34,12 @@ func newGenCommand() *redant.Command {
 			builder := NewProtocBuilder(globalCfg.Includes, globalCfg.Vendor, pwd)
 
 			for protoPath, cfg := range pluginMap {
-				if !walker.HasProtoFiles(protoPath) {
+				files := walker.GetProtoFiles(protoPath)
+				if len(files) == 0 {
 					continue
 				}
 
-				cmd := builder.BuildCommand(cfg, protoPath)
+				cmd := builder.BuildCommand(cfg, protoPath, files)
 				if err := cmd.Execute(); err != nil {
 					return err
 				}

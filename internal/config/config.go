@@ -55,6 +55,12 @@ type Plugin struct {
 	// SkipRun skip run plugin
 	SkipRun bool `yaml:"skip_run,omitempty" json:"skip_run,omitempty"`
 
+	// Include 限定插件只作用于指定文件/子树（相对仓库根）
+	Include []string `yaml:"include,omitempty" json:"include,omitempty"`
+
+	// Exclude 排除指定文件/子树（相对仓库根）
+	Exclude []string `yaml:"exclude,omitempty" json:"exclude,omitempty"`
+
 	// ExcludeOpts options to exclude
 	ExcludeOpts PluginOpts `yaml:"exclude_opts,omitempty" json:"exclude_opts,omitempty"`
 

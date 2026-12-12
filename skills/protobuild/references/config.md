@@ -54,7 +54,25 @@ plugins:
       - paths=source_relative      # 传给插件的参数
 ```
 
-常用字段：`out`、`opt`/`opts`/`exclude_opts`（参数）、`shell`/`docker`/`remote`（以 shell 脚本、docker 或远程方式调用插件）、`skip_base`/`skip_run`。
+常用字段：`out`、`opt`/`opts`/`exclude_opts`（参数）、`include`/`exclude`（per-file 过滤，见下）、`shell`/`docker`/`remote`（以 shell 脚本、docker 或远程方式调用插件）、`skip_base`/`skip_run`。
+
+### per-file include / exclude
+
+插件条目可声明 `include` / `exclude`（相对仓库根，精确文件路径或目录前缀），让单个 proto 文件独立声明插件产物：
+
+```yaml
+plugins:
+  - name: go            # 无过滤条目：照常作用于目录内全部文件
+  - name: es
+    out: web/src/gen
+    opt: [target=ts]
+    include: [proto/wsgateway/v1/options.proto]   # 只有这个文件被 es 化
+```
+
+- 匹配是边界感知的目录前缀：`proto/v1` 命中 `proto/v1/**`，不误匹配 `proto/v1x/**`；`exclude` 优先于 `include`。
+- protoc 一次调用对所有输入文件生效，所以带过滤条目的目录会按「插件适用文件集」分组拆成多次 protoc 调用；无过滤目录保持原单条批量命令不变。未命中任何插件的文件不进任何调用。
+- 同名过滤条目按条目身份分组（同名不同 `include` 的多条目各归各组，互不吞并）；`doc` 是聚合型插件（输出覆盖整个文件集），在过滤目录里独立跑全量文件，不参与拆组。
+- 过滤字段挂在条目上、随条目走；子树 `protobuf.plugin.yaml` 的 `plugins` 整体替换继承列表，**不跨层合并**。
 
 ## protobuf.plugin.yaml：目录级覆盖
 
