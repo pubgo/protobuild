@@ -30,10 +30,11 @@ func NewProtocBuilder(includes []string, vendor, pwd string) *ProtocBuilder {
 }
 
 // BuildCommand builds a protoc command for the given config and proto path.
-func (b *ProtocBuilder) BuildCommand(cfg *Config, protoPath string) *ProtocCommand {
+func (b *ProtocBuilder) BuildCommand(cfg *Config, protoPath string, files []string) *ProtocCommand {
 	return &ProtocCommand{
 		cfg:       cfg,
 		protoPath: protoPath,
+		files:     files,
 		includes:  lo.Uniq(append(b.includes, cfg.Includes...)),
 		vendor:    b.vendor,
 		pwd:       b.pwd,
@@ -44,24 +45,27 @@ func (b *ProtocBuilder) BuildCommand(cfg *Config, protoPath string) *ProtocComma
 type ProtocCommand struct {
 	cfg       *Config
 	protoPath string
+	files     []string
 	includes  []string
 	vendor    string
 	pwd       string
 }
 
-// Execute runs the protoc command.
+// Execute runs the protoc commands.
 func (c *ProtocCommand) Execute() error {
-	mainCmd, retagCmd := c.build()
+	mains, retags := c.build()
 
 	logger := log.GetLogger("protobuild")
-	logger.Info().Msg(mainCmd)
+	for _, mainCmd := range mains {
+		logger.Info().Msg(mainCmd)
 
-	if err := shutil.Shell(mainCmd).Run(); err != nil {
-		return fmt.Errorf("protoc failed: %w", err)
+		if err := shutil.Shell(mainCmd).Run(); err != nil {
+			return fmt.Errorf("protoc failed: %w", err)
+		}
 	}
 
-	// Run retag plugin separately if configured
-	if retagCmd != "" {
+	// Run retag plugin after all main compilations to modify generated files
+	for _, retagCmd := range retags {
 		logger.Info().Bool(reTagPluginName, true).Msg(retagCmd)
 		if err := shutil.Shell(retagCmd).Run(); err != nil {
 			return fmt.Errorf("retag failed: %w", err)
@@ -71,25 +75,59 @@ func (c *ProtocCommand) Execute() error {
 	return nil
 }
 
-// build constructs the protoc command strings.
-func (c *ProtocCommand) build() (mainCmd, retagCmd string) {
-	includes := lo.Uniq(append(c.includes, c.vendor, c.pwd))
+// pluginGroup is one protoc invocation: a plugin set and the files they apply to.
+type pluginGroup struct {
+	plugins []*plugin
+	files   []string
+}
 
-	// Build base command with includes
-	var base strings.Builder
-	base.WriteString("protoc")
-	for _, inc := range includes {
-		base.WriteString(fmt.Sprintf(" -I %s", inc))
+// groupByFileFilter partitions files into groups keyed by which filtered plugins
+// apply. Unfiltered plugins are common to every group. Group order follows
+// first appearance in files (callers pass sorted lists). Files whose group
+// would carry no plugins are dropped: no plugin, no invocation.
+func groupByFileFilter(plugins []*plugin, files []string) []*pluginGroup {
+	var plain []*plugin
+	for _, plg := range plugins {
+		if !plg.HasFileFilter() {
+			plain = append(plain, plg)
+		}
 	}
 
-	var pluginArgs strings.Builder
-	var retagArgs strings.Builder
-
-	for _, plg := range c.cfg.Plugins {
-		if plg.SkipRun {
+	var keys []string
+	groups := make(map[string]*pluginGroup)
+	for _, f := range files {
+		var matched []*plugin
+		for _, plg := range plugins {
+			if plg.HasFileFilter() && plg.MatchFile(f) {
+				matched = append(matched, plg)
+			}
+		}
+		if len(plain) == 0 && len(matched) == 0 {
 			continue
 		}
 
+		key := strings.Join(lo.Map(matched, func(p *plugin, _ int) string { return p.Name }), "\x00")
+		g, ok := groups[key]
+		if !ok {
+			g = &pluginGroup{plugins: append(plain, matched...)}
+			groups[key] = g
+			keys = append(keys, key)
+		}
+		g.files = append(g.files, f)
+	}
+
+	result := make([]*pluginGroup, 0, len(keys))
+	for _, k := range keys {
+		result = append(result, groups[k])
+	}
+	return result
+}
+
+// renderGroup renders one protoc invocation: base + plugin args + file list.
+func (c *ProtocCommand) renderGroup(base string, plugins []*plugin, protoFiles string) (main, retag string) {
+	var pluginArgs, retagArgs strings.Builder
+
+	for _, plg := range plugins {
 		args := c.buildPluginArgs(plg)
 
 		if plg.Name == reTagPluginName {
@@ -99,11 +137,48 @@ func (c *ProtocCommand) build() (mainCmd, retagCmd string) {
 		}
 	}
 
-	protoFiles := filepath.Join(c.protoPath, "*.proto")
-
-	mainCmd = base.String() + pluginArgs.String() + " " + protoFiles
+	main = base + pluginArgs.String() + " " + protoFiles
 	if retagArgs.Len() > 0 {
-		retagCmd = base.String() + retagArgs.String() + " " + protoFiles
+		retag = base + retagArgs.String() + " " + protoFiles
+	}
+
+	return
+}
+
+// build constructs the protoc command strings. Directories without filtered
+// plugins keep the legacy single glob invocation; filtered plugins split the
+// directory into one invocation per plugin-set signature.
+func (c *ProtocCommand) build() (mains, retags []string) {
+	includes := lo.Uniq(append(c.includes, c.vendor, c.pwd))
+
+	// Build base command with includes
+	var base strings.Builder
+	base.WriteString("protoc")
+	for _, inc := range includes {
+		base.WriteString(fmt.Sprintf(" -I %s", inc))
+	}
+
+	runPlugins := lo.Filter(c.cfg.Plugins, func(p *plugin, _ int) bool {
+		return !p.SkipRun
+	})
+
+	if !lo.ContainsBy(runPlugins, func(p *plugin) bool { return p.HasFileFilter() }) {
+		main, retag := c.renderGroup(base.String(), runPlugins, filepath.Join(c.protoPath, "*.proto"))
+		mains = append(mains, main)
+		if retag != "" {
+			retags = append(retags, retag)
+		}
+		return mains, retags
+	}
+
+	for _, g := range groupByFileFilter(runPlugins, c.files) {
+		main, retag := c.renderGroup(base.String(), g.plugins, strings.Join(g.files, " "))
+		if main != "" {
+			mains = append(mains, main)
+		}
+		if retag != "" {
+			retags = append(retags, retag)
+		}
 	}
 
 	return
