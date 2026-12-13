@@ -117,3 +117,18 @@ func stripVendorDirs(pluginMap map[string]*Config, vendorRel string) {
 		}
 	}
 }
+
+// runDepsGen generates code for vendor files with the enabled plugins.
+// Files stay in repo-root relative spelling: protoc strips the matched -I
+// prefix (vendor is declared before pwd), so the canonical name equals the
+// vendor-relative path — the same semantics buf derives from module roots.
+func runDepsGen(builder *ProtocBuilder, base *Config, enabled []*plugin, depFiles []string) error {
+	if len(depFiles) == 0 {
+		return fmt.Errorf("include_deps 已开启但 vendor(%s) 下无可产码 proto 文件：请先运行 protobuild vendor；google/protobuf WKT 不参与产码", base.Vendor)
+	}
+	if len(groupByFileFilter(enabled, depFiles)) == 0 {
+		return fmt.Errorf("include_deps 插件的 include/exclude 未命中任何 vendor 文件：vendor 文件按仓库根相对路径匹配（如 %s/<dep>/x.proto），请检查 include 模式", base.Vendor)
+	}
+	cfg := &Config{BasePlugin: base.BasePlugin, Plugins: enabled}
+	return builder.BuildCommand(cfg, base.Vendor, depFiles).Execute()
+}

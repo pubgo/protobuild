@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -75,7 +76,7 @@ func TestVendorRelPathAndStrip(t *testing.T) {
 	}
 
 	m := map[string]*Config{
-		"proto/v1":                                    {},
+		"proto/v1": {},
 		filepath.Join("proto", "proto-vendor", "err"): {},
 	}
 	stripVendorDirs(m, "proto/proto-vendor")
@@ -85,4 +86,27 @@ func TestVendorRelPathAndStrip(t *testing.T) {
 	if _, ok := m["proto/v1"]; !ok {
 		t.Fatal("root dir must stay")
 	}
+}
+
+func TestRunDepsGenFailFast(t *testing.T) {
+	b := NewProtocBuilder(nil, "vendor", ".")
+	enabled := []*plugin{{Name: "es", IncludeDeps: true, Include: []string{"vendor/err"}}}
+
+	if err := runDepsGen(b, &Config{}, enabled, nil); err == nil || !strings.Contains(err.Error(), "vendor") {
+		t.Fatalf("empty depFiles must fail with vendor hint, got %v", err)
+	}
+	err := runDepsGen(b, &Config{}, enabled, []string{"vendor/other/x.proto"})
+	if err == nil || !strings.Contains(err.Error(), "include") {
+		t.Fatalf("zero aggregate match must fail with include hint, got %v", err)
+	}
+}
+
+func TestBuild_DepsFilesExplicitList(t *testing.T) {
+	c, _ := newTestCommand(t, []*plugin{{Name: "es", Out: "out", SkipBase: true, Opt: pluginOpts{"target=ts"}, IncludeDeps: true, Include: []string{"vendor/err/code.proto"}}},
+		[]string{"vendor/err/code.proto"})
+	mains, _ := c.build()
+	if len(mains) != 1 {
+		t.Fatalf("mains=%v", mains)
+	}
+	assertEq(t, "deps main", mains[0], "protoc -I .proto -I . --es_out=out --es_opt=target=ts 'vendor/err/code.proto'")
 }
