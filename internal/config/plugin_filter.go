@@ -41,3 +41,8 @@ func matchPattern(file, pattern string) bool {
 	pattern = filepath.Clean(pattern)
 	return file == pattern || strings.HasPrefix(file, pattern+string(filepath.Separator))
 }
+
+// MatchPattern 导出边界感知模式匹配（精确文件或目录前缀）。
+func MatchPattern(file, pattern string) bool {
+	return matchPattern(file, pattern)
+}
