@@ -125,3 +125,51 @@ func TestBuild_DepsFilesExplicitList(t *testing.T) {
 	}
 	assertEq(t, "deps main", mains[0], "protoc -I vendor -I . --es_out=out --es_opt=target=ts 'err/code.proto'")
 }
+
+// TestPrepareDepsStage 锁定 spec 设计 4 的防泄漏护栏时序：vendor 子树目录
+// 必须在 root 循环「之前」从 pluginMap 剥除，否则 plain 插件会在 root 阶段
+// 生成 vendor 文件（死调用形态的 stripVendorDirs 曾漏过这一点）。
+func TestPrepareDepsStage(t *testing.T) {
+	root := t.TempDir()
+	sub := filepath.Join(root, "proto")
+	os.MkdirAll(sub, 0o755)
+
+	pluginMap := map[string]*Config{
+		filepath.Join("proto", "v1"):                  {},
+		filepath.Join("proto", "proto-vendor", "err"): {},
+	}
+	cfg := &Config{
+		Root:    []string{sub},
+		Vendor:  "proto/proto-vendor",
+		Plugins: []*plugin{{Name: "es", IncludeDeps: true, Include: []string{"proto/proto-vendor/err/code.proto"}}},
+	}
+
+	enabled, err := prepareDepsStage(pluginMap, cfg)
+	if err != nil || len(enabled) != 1 {
+		t.Fatalf("enabled=%v err=%v", enabled, err)
+	}
+	if _, ok := pluginMap[filepath.Join("proto", "proto-vendor", "err")]; ok {
+		t.Fatal("vendor subtree must be stripped BEFORE the root loop")
+	}
+	if _, ok := pluginMap[filepath.Join("proto", "v1")]; !ok {
+		t.Fatal("root dir must stay")
+	}
+
+	// 零开启：map 零改动（默认路径零变化）
+	m2 := map[string]*Config{filepath.Join("proto", "proto-vendor"): {}}
+	cfg2 := &Config{Root: []string{sub}, Vendor: "proto/proto-vendor", Plugins: []*plugin{{Name: "go"}}}
+	if enabled, _ := prepareDepsStage(m2, cfg2); len(enabled) != 0 {
+		t.Fatal("no include_deps → no enabled")
+	}
+	if _, ok := m2[filepath.Join("proto", "proto-vendor")]; !ok {
+		t.Fatal("default path must not touch pluginMap")
+	}
+
+	// 顶层未开但嵌套声明 include_deps：仍要报错（不可静默）
+	os.MkdirAll(filepath.Join(sub, "v1"), 0o755)
+	os.WriteFile(filepath.Join(sub, "v1", protoPluginCfg),
+		[]byte("plugins:\n  - name: es\n    include_deps: true\n"), 0o644)
+	if _, err := prepareDepsStage(pluginMap, cfg); err == nil {
+		t.Fatal("nested include_deps must fail even when top-level enabled")
+	}
+}

@@ -31,6 +31,14 @@ func newGenCommand() *redant.Command {
 			walker := NewProtoWalker(globalCfg.Root, globalCfg.Excludes)
 			pluginMap := walker.CollectPluginConfigs(&globalCfg, protoPluginCfg)
 
+			// deps 校验与 vendor 子树剥除必须在 root 循环前：vendor 落于 root
+			// 之下时，plain 插件不得经 root 阶段看到 vendor 文件；配置错误在
+			// 任何生成发生前 fail-fast。默认关闭，零开启时行为与既有完全一致。
+			enabled, err := prepareDepsStage(pluginMap, &globalCfg)
+			if err != nil {
+				return err
+			}
+
 			builder := NewProtocBuilder(globalCfg.Includes, globalCfg.Vendor, pwd)
 
 			for protoPath, cfg := range pluginMap {
@@ -45,18 +53,9 @@ func newGenCommand() *redant.Command {
 				}
 			}
 
-			// deps 产码阶段（include_deps）：默认关闭，零开启时行为与既有完全一致。
-			if err := nestedDepsPluginsErr(globalCfg.Root); err != nil {
-				return err
-			}
-			enabled, err := enabledDepsPlugins(globalCfg.Plugins)
-			if err != nil {
-				return err
-			}
 			if len(enabled) == 0 {
 				return nil
 			}
-			stripVendorDirs(pluginMap, vendorRelPath(globalCfg.Vendor))
 			depFiles := collectDepsProtoFiles(globalCfg.Vendor, globalCfg.Excludes)
 			return runDepsGen(builder, &globalCfg, enabled, depFiles)
 		},

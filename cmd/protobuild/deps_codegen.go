@@ -13,6 +13,24 @@ import (
 	"github.com/pubgo/protobuild/internal/config"
 )
 
+// prepareDepsStage validates the include_deps configuration and strips
+// vendor-subtree dirs from pluginMap BEFORE the root loop: with vendor nested
+// under a root, the root stage would otherwise hand vendor files to plain
+// plugins first, and stripping afterwards would be a dead call.
+func prepareDepsStage(pluginMap map[string]*Config, cfg *Config) ([]*plugin, error) {
+	if err := nestedDepsPluginsErr(cfg.Root); err != nil {
+		return nil, err
+	}
+	enabled, err := enabledDepsPlugins(cfg.Plugins)
+	if err != nil {
+		return nil, err
+	}
+	if len(enabled) > 0 {
+		stripVendorDirs(pluginMap, vendorRelPath(cfg.Vendor))
+	}
+	return enabled, nil
+}
+
 // enabledDepsPlugins returns the plugins with include_deps enabled.
 // A plugin without include/exclude filters would match every vendor file,
 // so that configuration is rejected.
