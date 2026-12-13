@@ -4,8 +4,12 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/pubgo/funk/v2/pathutil"
+
+	"github.com/pubgo/protobuild/internal/config"
 )
 
 // enabledDepsPlugins returns the plugins with include_deps enabled.
@@ -59,4 +63,57 @@ func nestedDepsPluginsErr(roots []string) error {
 		}
 	}
 	return nil
+}
+
+// vendorRelPath normalizes the vendor dir to a repo-root relative path.
+func vendorRelPath(vendor string) string {
+	if !filepath.IsAbs(vendor) {
+		return vendor
+	}
+	if rel, err := filepath.Rel(pwd, vendor); err == nil {
+		return rel
+	}
+	return vendor
+}
+
+// collectDepsProtoFiles collects .proto files under the vendor dir as
+// repo-root relative paths. Well-known types (google/protobuf) and globally
+// excluded paths never enter the universe: deps code generation must not
+// produce artifacts for them regardless of configuration.
+func collectDepsProtoFiles(vendor string, excludes []string) []string {
+	vendorRel := vendorRelPath(vendor)
+	if pathutil.IsNotExist(vendor) {
+		return nil
+	}
+
+	var files []string
+	_ = filepath.WalkDir(vendor, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".proto") {
+			return err
+		}
+
+		rel := filepath.Join(vendorRel, strings.TrimPrefix(path, vendor))
+		if config.MatchPattern(rel, filepath.Join(vendorRel, "google", "protobuf")) {
+			return nil
+		}
+		for _, e := range excludes {
+			if config.MatchPattern(rel, e) {
+				return nil
+			}
+		}
+		files = append(files, rel)
+		return nil
+	})
+	slices.Sort(files)
+	return files
+}
+
+// stripVendorDirs removes pluginMap entries under the vendor dir, so vendor
+// files nested below a root dir are only generated through the deps stage.
+func stripVendorDirs(pluginMap map[string]*Config, vendorRel string) {
+	for dir := range pluginMap {
+		if config.MatchPattern(dir, vendorRel) {
+			delete(pluginMap, dir)
+		}
+	}
 }

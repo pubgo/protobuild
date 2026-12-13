@@ -3,6 +3,7 @@ package protobuild
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -36,5 +37,52 @@ func TestNestedDepsPluginsErr(t *testing.T) {
 	}
 	if err := nestedDepsPluginsErr([]string{filepath.Join(dir, "missing")}); err != nil {
 		t.Fatalf("missing root must be skipped: %v", err)
+	}
+}
+
+func TestCollectDepsProtoFiles(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel string) {
+		os.MkdirAll(filepath.Dir(filepath.Join(root, rel)), 0o755)
+		os.WriteFile(filepath.Join(root, rel), []byte("syntax"), 0o644)
+	}
+	write("vendor/err/code.proto")
+	write("vendor/err/errors.proto")
+	write("vendor/google/protobuf/timestamp.proto") // WKT decoy
+	write("vendor/skip/x.proto")
+
+	orig, _ := os.Getwd()
+	os.Chdir(root)
+	t.Cleanup(func() { os.Chdir(orig) })
+
+	got := collectDepsProtoFiles("vendor", []string{"vendor/skip"})
+	want := []string{"vendor/err/code.proto", "vendor/err/errors.proto"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	if got := collectDepsProtoFiles("vendor-missing", nil); got != nil {
+		t.Fatalf("missing vendor → nil, got %v", got)
+	}
+}
+
+func TestVendorRelPathAndStrip(t *testing.T) {
+	if got := vendorRelPath("proto-vendor"); got != "proto-vendor" {
+		t.Fatalf("relative vendor unchanged, got %q", got)
+	}
+	abs := filepath.Join(pwd, "proto-vendor")
+	if got := vendorRelPath(abs); got != "proto-vendor" {
+		t.Fatalf("abs vendor → rel, got %q", got)
+	}
+
+	m := map[string]*Config{
+		"proto/v1":                                    {},
+		filepath.Join("proto", "proto-vendor", "err"): {},
+	}
+	stripVendorDirs(m, "proto/proto-vendor")
+	if _, ok := m[filepath.Join("proto", "proto-vendor", "err")]; ok {
+		t.Fatal("vendor subtree must be stripped")
+	}
+	if _, ok := m["proto/v1"]; !ok {
+		t.Fatal("root dir must stay")
 	}
 }
