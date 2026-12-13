@@ -45,7 +45,20 @@ func newGenCommand() *redant.Command {
 				}
 			}
 
-			return nil
+			// deps 产码阶段（include_deps）：默认关闭，零开启时行为与既有完全一致。
+			if err := nestedDepsPluginsErr(globalCfg.Root); err != nil {
+				return err
+			}
+			enabled, err := enabledDepsPlugins(globalCfg.Plugins)
+			if err != nil {
+				return err
+			}
+			if len(enabled) == 0 {
+				return nil
+			}
+			stripVendorDirs(pluginMap, vendorRelPath(globalCfg.Vendor))
+			depFiles := collectDepsProtoFiles(globalCfg.Vendor, globalCfg.Excludes)
+			return runDepsGen(builder, &globalCfg, enabled, depFiles)
 		},
 	}
 }
