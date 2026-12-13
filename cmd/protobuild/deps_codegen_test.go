@@ -67,12 +67,22 @@ func TestCollectDepsProtoFiles(t *testing.T) {
 }
 
 func TestVendorRelPathAndStrip(t *testing.T) {
+	// 锚点必须是调用时 cwd（protoc 子进程继承它），而非 init 期包变量 pwd：
+	// e2e chdir 到沙盒后，绝对 vendor 需相对沙盒根。
+	tmp := t.TempDir()
+	// vendor 必须真实存在：vendorRelPath 对绝对路径做 EvalSymlinks（macOS
+	// /var/folders 是符号链接），不存在的路径无法解析。
+	os.MkdirAll(filepath.Join(tmp, "proto-vendor"), 0o755)
+	orig, _ := os.Getwd()
+	os.Chdir(tmp)
+	t.Cleanup(func() { os.Chdir(orig) })
+
 	if got := vendorRelPath("proto-vendor"); got != "proto-vendor" {
 		t.Fatalf("relative vendor unchanged, got %q", got)
 	}
-	abs := filepath.Join(pwd, "proto-vendor")
+	abs := filepath.Join(tmp, "proto-vendor")
 	if got := vendorRelPath(abs); got != "proto-vendor" {
-		t.Fatalf("abs vendor → rel, got %q", got)
+		t.Fatalf("abs vendor → rel to cwd, got %q", got)
 	}
 
 	m := map[string]*Config{
@@ -102,11 +112,16 @@ func TestRunDepsGenFailFast(t *testing.T) {
 }
 
 func TestBuild_DepsFilesExplicitList(t *testing.T) {
-	c, _ := newTestCommand(t, []*plugin{{Name: "es", Out: "out", SkipBase: true, Opt: pluginOpts{"target=ts"}, IncludeDeps: true, Include: []string{"vendor/err/code.proto"}}},
+	// 匹配用 repo-root 相对（include 命中 vendor 文件），命令串用 vendor 相对
+	// 拼写（剥 vendor 前缀）——protoc 对相对参数做 -I 子路径匹配，绝对 -I
+	// 永远匹配不上，只有 vendor 相对拼写能在相对/绝对 vendor 下都得到正确
+	// canonical（实验证据见 specs/2026-12-13-deps-codegen-design.md）。
+	b := NewProtocBuilder(nil, "vendor", ".")
+	c := b.BuildDepsCommand(&Config{Plugins: []*plugin{{Name: "es", Out: "out", SkipBase: true, Opt: pluginOpts{"target=ts"}, IncludeDeps: true, Include: []string{"vendor/err/code.proto"}}}},
 		[]string{"vendor/err/code.proto"})
 	mains, _ := c.build()
 	if len(mains) != 1 {
 		t.Fatalf("mains=%v", mains)
 	}
-	assertEq(t, "deps main", mains[0], "protoc -I .proto -I . --es_out=out --es_opt=target=ts 'vendor/err/code.proto'")
+	assertEq(t, "deps main", mains[0], "protoc -I vendor -I . --es_out=out --es_opt=target=ts 'err/code.proto'")
 }

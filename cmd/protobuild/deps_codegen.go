@@ -3,6 +3,7 @@ package protobuild
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -66,11 +67,24 @@ func nestedDepsPluginsErr(roots []string) error {
 }
 
 // vendorRelPath normalizes the vendor dir to a repo-root relative path.
+// The anchor is the cwd at call time — protoc subprocesses inherit it, so
+// file spellings and -I prefix stripping stay consistent even if the test
+// harness (or a future caller) chdirs after startup. Absolute paths are
+// symlink-resolved first: os.Getwd returns the physical path (e.g.
+// /private/var vs /var on macOS) and filepath.Rel across mixed roots
+// would produce garbage ../ chains.
 func vendorRelPath(vendor string) string {
 	if !filepath.IsAbs(vendor) {
 		return vendor
 	}
-	if rel, err := filepath.Rel(pwd, vendor); err == nil {
+	if resolved, err := filepath.EvalSymlinks(vendor); err == nil {
+		vendor = resolved
+	}
+	base, err := os.Getwd()
+	if err != nil {
+		base = pwd
+	}
+	if rel, err := filepath.Rel(base, vendor); err == nil {
 		return rel
 	}
 	return vendor
@@ -130,5 +144,5 @@ func runDepsGen(builder *ProtocBuilder, base *Config, enabled []*plugin, depFile
 		return fmt.Errorf("include_deps 插件的 include/exclude 未命中任何 vendor 文件：vendor 文件按仓库根相对路径匹配（如 %s/<dep>/x.proto），请检查 include 模式", base.Vendor)
 	}
 	cfg := &Config{BasePlugin: base.BasePlugin, Plugins: enabled}
-	return builder.BuildCommand(cfg, base.Vendor, depFiles).Execute()
+	return builder.BuildDepsCommand(cfg, depFiles).Execute()
 }

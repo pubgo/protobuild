@@ -65,16 +65,18 @@ code_pb/errors_pb 的 import 编译不过。目标：gen 支持为 vendor 内 de
      （开启插件必有过滤字段，见 3，恒走显式文件列表路径）。
    - includes 与 root 调用一致（root includes + vendor + pwd）：frame.proto
      对 `google/protobuf/struct.proto` 的 import 仍靠 `-I proto-vendor` 解析。
-   - **文件拼写与产物路径对齐（builder check 关键项）**：vendor 文件以
-     repo-root 相对拼写传入（与 root 文件统一，`proto-vendor/errorpb/code.proto`）。
-     protoc 按 `-I` 声明顺序做包含前缀剥离（实证：`proto-vendor/err/code.proto`
-     与 `err/code.proto` 两种拼写的 canonical name 同为 `err/code.proto`，vendor
-     先于 `.` 命中；ws-gateway 产物交叉验证——protobuild 生成的
-     options_pb.ts 落在 `examples/web/src/gen/wsgateway/v1/`，无 `proto/` 前缀），
-     canonical = vendor 相对路径 = buf module root 语义，产物落
-     `<out>/errorpb/code_pb.ts`，frame_pb.ts 的 `../../errorpb/errors_pb`
-     import 恰好对齐。依赖 build() 现状「vendor 在 includes 之后、`.` 收尾」
-     的 -I 次序，无需新机制。
+   - **文件拼写与产物路径对齐（builder check 关键项，e2e 阶段实证修正）**：
+     vendor 文件在 protoc 命令串中以 **vendor 相对拼写**传入（剥 vendor 目录
+     前缀，如 `err/code.proto`；include/exclude 匹配仍用 repo-root 相对）。
+     机制：protoc 对相对参数按 `-I` 子路径做字符串前缀匹配——**绝对 `-I` 永远
+     匹配不上相对参数**，canonical 全靠 `-I .` 映射兜底（= 参数原样）。因此
+     vendor 相对拼写是相对/绝对 vendor 下的唯一普适形式（实证：绝对
+     `-I /tmp/pbq1/proto-vendor` + 参数 `err/code.proto` → canonical
+     `err/code.proto`；repo-root 拼写仅当 vendor 为相对路径时经 vendor 的
+     `-I` 前缀剥离碰巧正确）。canonical = vendor 相对路径 = buf module root
+     语义，产物落 `<out>/errorpb/code_pb.ts`，frame_pb.ts 的
+     `../../errorpb/errors_pb` import 恰好对齐。root 文件路径（legacy glob +
+     repo-root 显式列表）零改动。
 3. fail-fast 校验（gen 时执行，宁可报错不可静默）：
    - `include_deps: true` 但插件无 include/exclude → 配置错误（防 plain +
      include_deps 给全量 deps 产码的灾难；「全量 deps」应显式写
