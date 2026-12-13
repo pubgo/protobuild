@@ -10,7 +10,9 @@ import (
 func TestLoadIncludeDeps(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "protobuf.yaml")
-	os.WriteFile(path, []byte("plugins:\n  - name: es\n    include_deps: true\n    include: [proto-vendor/errorpb]\n"), 0o644)
+	if err := os.WriteFile(path, []byte("plugins:\n  - name: es\n    include_deps: true\n    include: [proto-vendor/errorpb]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	cfg, err := Load(path)
 	if err != nil {
@@ -24,7 +26,9 @@ func TestLoadIncludeDeps(t *testing.T) {
 func TestSaveOmitsFalseIncludeDeps(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "protobuf.yaml")
-	os.WriteFile(path, []byte("plugins:\n  - name: go\n"), 0o644)
+	if err := os.WriteFile(path, []byte("plugins:\n  - name: go\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
