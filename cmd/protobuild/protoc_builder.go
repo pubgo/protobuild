@@ -43,14 +43,27 @@ func (b *ProtocBuilder) BuildCommand(cfg *Config, protoPath string, files []stri
 	}
 }
 
+// BuildDepsCommand builds the deps-stage (include_deps) command: files stay
+// repo-root relative for include/exclude matching, but protoc args are
+// spelled vendor-relative. protoc matches a relative argument against -I
+// entries by string subpath, so an absolute -I can never strip one; only the
+// vendor-relative spelling yields the correct canonical name for both
+// relative and absolute vendor dirs.
+func (b *ProtocBuilder) BuildDepsCommand(cfg *Config, files []string) *ProtocCommand {
+	c := b.BuildCommand(cfg, b.vendor, files)
+	c.argPrefixToStrip = vendorRelPath(b.vendor) + string(filepath.Separator)
+	return c
+}
+
 // ProtocCommand represents a protoc command to execute.
 type ProtocCommand struct {
-	cfg       *Config
-	protoPath string
-	files     []string
-	includes  []string
-	vendor    string
-	pwd       string
+	cfg              *Config
+	protoPath        string
+	files            []string
+	includes         []string
+	vendor           string
+	pwd              string
+	argPrefixToStrip string
 }
 
 // Execute runs the protoc commands.
@@ -195,8 +208,9 @@ func (c *ProtocCommand) build() (mains, retags []string) {
 	for _, g := range groupByFileFilter(runPlugins, c.files) {
 		quoted := make([]string, len(g.files))
 		for i, f := range g.files {
+			arg := strings.TrimPrefix(f, c.argPrefixToStrip)
 			// 显式文件列表经 /bin/sh -c 重解析，须逐个加引号（glob 展开不受元字符影响，legacy 路径无需处理）
-			quoted[i] = "'" + strings.ReplaceAll(f, "'", `'\''`) + "'"
+			quoted[i] = "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
 		}
 		main, retag := c.renderGroup(base.String(), g.plugins, strings.Join(quoted, " "))
 		if main != "" {

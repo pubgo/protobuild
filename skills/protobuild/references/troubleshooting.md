@@ -33,3 +33,4 @@
 | `protobuild breaking` 大量误报 | 对比输入包含依赖升级 | 用缺省自动物化 base（tracked 文件 + 当前 vendor），不要手传含旧 vendor 的 `--against` |
 | `version` 显示与 tag 不符 | 版本号来自嵌入的 `.version/VERSION`，非 git tag | 属正常：发版流程先改 VERSION 再打 tag，本地 `go run` 永远显示嵌入值 |
 | 升级依赖后 vendor 未生效 | http/s3/gcs/local 源不支持自动发现版本 | `update` 会跳过这些源，需手改 `version`/`url` 后 `vendor -u` 强制重下 |
+| 配置了 `include_deps` 但 deps 产物缺失 / 生成物对 deps 类型 import 编译不过 | 旧版 protobuild（< v0.6.0，非 strict yaml）静默丢弃 `include_deps` 字段，只出 root 产物 | 流水线钉 ≥ v0.6.0；核对 `gen` 日志中是否有 deps 文件的 protoc 调用 |

@@ -74,6 +74,31 @@ plugins:
 - 同名过滤条目按条目身份分组（同名不同 `include` 的多条目各归各组，互不吞并）；`doc` 是聚合型插件（输出覆盖整个文件集），在过滤目录里独立跑全量文件，不参与拆组。
 - 过滤字段挂在条目上、随条目走；子树 `protobuf.plugin.yaml` 的 `plugins` 整体替换继承列表，**不跨层合并**。
 
+### include_deps：deps 产码（v0.6.0 起）
+
+默认 gen 只为 root 目录文件产码，deps（vendor 内 proto）只进 `-I`。插件条目声明 `include_deps: true` 后，该插件可对 vendor 内 deps proto 产码：
+
+```yaml
+plugins:
+  - name: es
+    path: sdk/ts/node_modules/.bin/protoc-gen-es
+    out: sdk/ts/gen
+    opt: [target=ts]
+    skip_base: true
+    include_deps: true
+    include:                       # root 文件与 vendor 路径同条目圈定
+      - proto/wsgateway/v1/frame.proto
+      - proto-vendor/errorpb/code.proto
+      - proto-vendor/errorpb/errors.proto
+```
+
+- **默认关闭**：无任何 `include_deps` 时 gen 行为与之前逐字节一致；未开启的插件绝看不到 vendor 文件（plain 插件不会给 deps 产码，避免与上游 module 类型重复定义）。
+- WKT 硬排除：`google/protobuf/` 下的 vendor 文件永不产码，配置不可覆盖。
+- include/exclude 匹配 vendor 文件用**仓库根相对路径**（`proto-vendor/<dep>/x.proto`）；只让开启插件进入 vendor 文件的分组。
+- fail-fast：`include_deps` 不搭配 `include`/`exclude` → 配置错误；开启但 vendor 零匹配 → 报错（提示先跑 `protobuild vendor` 或检查 include）；子树 `protobuf.plugin.yaml` 声明 `include_deps` → 不支持（仅顶层 `protobuf.yaml`）。
+- 产物路径与 buf module 语义一致：deps 文件以 vendor 相对拼写传给 protoc（`errorpb/code_pb.ts` 落 `<out>/errorpb/`），与 buf 由 module root 推导的 canonical 路径相同，可平滑替换 `buf generate`。
+- 版本警示：旧版 protobuild（非 strict yaml）会**静默丢弃 `include_deps`**，只出 root 产物——使用该字段的流水线须钉 ≥v0.6.0。
+
 ## protobuf.plugin.yaml：目录级覆盖
 
 在**子目录**放置 `protobuf.plugin.yaml`，其中 `plugins` 配置仅覆盖作用于该子树下的 proto，不影响根配置。适合"某目录用 gateway、其余只用 go"这类差异化生成。

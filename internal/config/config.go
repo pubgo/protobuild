@@ -64,6 +64,9 @@ type Plugin struct {
 	// ExcludeOpts options to exclude
 	ExcludeOpts PluginOpts `yaml:"exclude_opts,omitempty" json:"exclude_opts,omitempty"`
 
+	// IncludeDeps 开启后插件可对 vendor 内 deps proto 产码（google/protobuf WKT 除外）
+	IncludeDeps bool `yaml:"include_deps,omitempty" json:"include_deps,omitempty"`
+
 	// Opt plugin options
 	Opt PluginOpts `yaml:"opt,omitempty" json:"opt,omitempty"`
 
